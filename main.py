@@ -11,9 +11,12 @@ from loguru import logger
 load_dotenv()
 
 CURRENT_DIR = Path(__file__).resolve().parent
-LOG_DIR = CURRENT_DIR / "log" / "aucoffre.log"
+LOG_DIR = CURRENT_DIR / "log" / "notify.log"
 FILE_RAW = CURRENT_DIR / "page_content_raw.html"
 FILE_FORMATE = CURRENT_DIR / "page_content_formate.html"
+
+# Prime maximale en % (strictement inférieure). None désactive le critère de prime.
+MAX_PRIME_PCT = 2.0
 
 logger.add(
     LOG_DIR,
@@ -31,6 +34,7 @@ class Product:
         self.article = article
         self.price = self._extract_price()
         self.lsp = self._check_lsp()
+        self.prime = self._extract_prime()
 
     def _extract_price(self):
         """Extrait et formate le prix du produit en ciblant la balise spécifique."""
@@ -44,6 +48,18 @@ class Product:
     def _check_lsp(self):
         """Détermine si le produit bénéficie de l'option LSP dans le DOM."""
         return bool(self.article.find("div", class_="ribbon", string=re.compile("LSP", re.IGNORECASE)))
+
+    def _extract_prime(self):
+        """Extrait la prime en pourcentage, ou None si elle est introuvable."""
+        for label in self.article.find_all("span", class_="text-small"):
+            if not label.get_text(strip=True).lower().startswith("prime"):
+                continue
+            value = label.find_next_sibling("span", class_="text-bold")
+            if value:
+                text = re.sub(r"\s+", "", value.get_text())
+                if match := re.search(r"(-?\d+(?:[.,]\d+)?)", text):
+                    return float(match.group(1).replace(",", "."))
+        return None
 
 
 def save_html_files(response_text, soup):
@@ -127,15 +143,22 @@ def check_gold_price(url, n):
     return None
 
 
-def main_function(url, n):
-    """Analyse les produits d'une page donnée et déclenche des alertes si le prix avantageux est inférieur/supérieur ou égal au seuil n."""
+def main_function(url, n=None):
+    """Analyse les produits d'une page et alerte sur les produits LSP dont la prime est sous MAX_PRIME_PCT (n : seuil de prix, désactivé)."""
     logger.info("▶️ Début de l'exécution de main_function")
     products = get_products(url)
     for product in products:
-        logger.success(f"Produit analysé - Prix : {product.price}€ | LSP : {product.lsp}")
+        logger.success(f"Produit analysé - Prix : {product.price}€ | LSP : {product.lsp} | Prime : {product.prime}%")
         
-        if product.price is not None and product.lsp is True and product.price >= n:
-            send_alert(f"⚠️ Alerte : prix avantageux {product.price}€ sur produit LSP !")
+        if (
+            product.lsp is True
+            and (MAX_PRIME_PCT is None or (product.prime is not None and product.prime < MAX_PRIME_PCT))
+            # --- RÈGLE DE PRIX (désactivée) : décommenter ici ET le seuil dans executer() ---
+            # and product.price is not None and product.price >= n
+        ):
+            prix = f"{product.price}€" if product.price is not None else "inconnu"
+            prime = f"{product.prime}%" if product.prime is not None else "inconnue"
+            send_alert(f"⚠️ Alerte : produit LSP, prix {prix}, prime {prime} !")
             
     logger.info("✅ Fin de l'exécution de main_function")
 
@@ -143,15 +166,26 @@ def main_function(url, n):
 url_target_1 = "https://www.aucoffre.com/recherche/metal-3/marketing_list-4/stype-171/produit?page="
 url_target_2 = "https://www.aucoffre.com/recherche/metal-1/marketing_list-5/stype-1/produit"
 url_gold_course = "https://www.aucoffre.com/cours-or"
+URL_CIBLE = "https://app.aucoffre.com/recherche/metal-1/marketing_list-5/stype-1/lsp-1/produit"  # URL à renseigner par Killian
 
-if __name__ == "__main__":
-    # check_gold_price(url_gold_course, 4400.0)
-    
+
+def executer(url_cible):
+    """Parcourt l'URL ciblée (pages 1 et 2 si elle se termine par « page= », sinon une seule requête)."""
+    if not url_cible:
+        logger.warning("⚠️ URL_CIBLE est vide : aucune requête effectuée, arrêt du script.")
+        return
+
     time.sleep(random.uniform(1.5, 3.0))
     
-    for page in range(1, 3):
-        logger.info(f"🔍 Traitement de la page {page} (Cible 1)")
-        main_function(f"{url_target_1}{page}", 79.0)
+    pages = range(1, 3) if url_cible.endswith("page=") else [None]
+    for page in pages:
+        url = url_cible if page is None else f"{url_cible}{page}"
+        logger.info(f"🔍 Traitement de l'URL ciblée : {url}")
+        main_function(
+            url,
+            # --- SEUIL DE PRIX (désactivé) ---
+            # 79.0,
+        )
 
         delai = random.uniform(3.0, 6.0)
         logger.info(f"⏳ Temporisation de {delai:.2f} secondes...")
@@ -163,3 +197,9 @@ if __name__ == "__main__":
         delai_fin_boucle = random.uniform(4.0, 7.0)
         logger.info(f"⏳ Fin de cycle, temporisation de {delai_fin_boucle:.2f} secondes...")
         time.sleep(delai_fin_boucle)
+
+
+if __name__ == "__main__":
+    # check_gold_price(url_gold_course, 4400.0)
+    
+    executer(URL_CIBLE)

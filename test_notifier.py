@@ -3,7 +3,7 @@ import pytest
 from unittest.mock import patch, MagicMock
 from bs4 import BeautifulSoup
 
-from main import Product, get_products, main_function, send_alert, check_gold_price
+from main import Product, get_products, main_function, send_alert, check_gold_price, executer
 
 # --- FAUSSES DONNÉES HTML POUR LES TESTS DES PRODUITS ---
 
@@ -98,21 +98,61 @@ def test_get_products(mock_get, mock_save):
     assert products[1].price == 105.0
     mock_save.assert_called_once()
 
+@pytest.mark.parametrize("texte, attendu", [("23.10%", 23.1), ("1,50 %", 1.5), (None, None)])
+def test_product_extraction_prime(texte, attendu):
+    """Lit la prime au format point ou virgule, et renvoie None si elle est absente."""
+    bloc = f'<p><span class="text-small">prime : </span> <span class="text-bold">{texte}</span></p>' if texte else ""
+    soup = BeautifulSoup(f'<article class="product-card">{bloc}</article>', "html.parser")
+
+    assert Product(soup.find("article")).prime == attendu
+
+@pytest.mark.parametrize("max_prime, lsp, prime, retenu", [
+    (2.0, True, 1.5, True),
+    (2.0, True, 2.0, False),
+    (2.0, False, 0.5, False),
+    (2.0, True, None, False),
+    (None, True, None, True),
+    (None, True, 23.1, True),
+    (None, False, 0.5, False),
+])
 @patch("main.get_products")
 @patch("main.send_alert")
-def test_main_function(mock_send_alert, mock_get_products):
-    """Analyse la logique de main_function : l'alerte doit se déclencher uniquement si LSP=True ET Prix >= n."""
-    p_trigger = MagicMock(price=95.0, lsp=True)     # Devrait déclencher (>= 90.0)
-    p_cheap = MagicMock(price=85.0, lsp=True)       # Trop bas, ne doit pas déclencher (< 90.0)
-    p_no_lsp = MagicMock(price=100.0, lsp=False)    # Pas de LSP, ne doit pas déclencher
-    
-    mock_get_products.return_value = [p_trigger, p_cheap, p_no_lsp]
-    
-    # Appel de la fonction avec un seuil n = 90.0
-    main_function("http://url-de-test.com", 90.0)
-    
-    assert mock_send_alert.call_count == 1
-    assert "95.0" in mock_send_alert.call_args[0][0]
+def test_main_function(mock_send_alert, mock_get_products, max_prime, lsp, prime, retenu):
+    """Un produit est retenu s'il est LSP et que sa prime respecte MAX_PRIME_PCT."""
+    mock_get_products.return_value = [MagicMock(price=95.0, lsp=lsp, prime=prime)]
+
+    with patch("main.MAX_PRIME_PCT", max_prime):
+        main_function("http://url-de-test.com")
+
+    assert mock_send_alert.call_count == int(retenu)
+    if retenu:
+        message = mock_send_alert.call_args[0][0]
+        assert "95.0€" in message
+        assert (f"{prime}%" if prime is not None else "inconnue") in message
+
+@patch("main.time.sleep")
+@patch("main.logger.warning")
+@patch("main.requests.get")
+def test_executer_url_cible_vide(mock_get, mock_warning, mock_sleep):
+    """Sans URL ciblée : avertissement logué, aucune requête ni temporisation."""
+    executer("")
+
+    mock_get.assert_not_called()
+    mock_sleep.assert_not_called()
+    mock_warning.assert_called_once()
+
+@pytest.mark.parametrize("url_cible, attendues", [
+    ("http://url-de-test.com/produit", ["http://url-de-test.com/produit"]),
+    ("http://url-de-test.com/produit?page=", [
+        "http://url-de-test.com/produit?page=1", "http://url-de-test.com/produit?page=2"]),
+])
+@patch("main.time.sleep")
+@patch("main.main_function")
+def test_executer_pagination(mock_main_function, mock_sleep, url_cible, attendues):
+    """L'URL ciblée est paginée seulement si elle se termine par « page= »."""
+    executer(url_cible)
+
+    assert [appel.args[0] for appel in mock_main_function.call_args_list] == attendues
 
 
 # --- TESTS UNITAIRES (COURS DE L'OR) ---
@@ -166,6 +206,7 @@ def test_check_gold_price_not_found(mock_get, mock_send_alert):
 
 # --- TEST D'INTÉGRATION RÉEL (RÉSEAU + API PUSHOVER) ---
 
+@pytest.mark.integration
 @patch("main.logger.error")
 @patch("main.logger.success")
 def test_real_pushover_notification(mock_logger_success, mock_logger_error):
