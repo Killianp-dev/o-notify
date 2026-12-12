@@ -1,6 +1,6 @@
 # o-notify
 
-Outil Python personnel pour surveiller [AuCoffre.com](https://www.aucoffre.com) : il lit le prix et la prime affichés, détecte le badge **LSP**, et envoie une notification [Pushover](https://pushover.net) quand la prime est assez basse. Il peut aussi suivre le cours de l’once d’or.
+Outil Python personnel pour surveiller [AuCoffre.com](https://www.aucoffre.com) : il lit le prix et la prime affichés, détecte le badge **LSP**, et envoie une notification [Pushover](https://pushover.net) quand la prime et le prix sont assez bas. Il peut aussi suivre le cours de l’once d’or.
 
 Ce n’est **pas** un projet affilié à AuCoffre. Le HTML du site peut changer à tout moment : si le parseur casse, commencez par inspecter les fichiers HTML sauvegardés (voir ci-dessous).
 
@@ -8,8 +8,7 @@ Ce n’est **pas** un projet affilié à AuCoffre. Le HTML du site peut changer 
 
 - Récupération des fiches produit (`article.product-card`) avec un User-Agent navigateur
 - Extraction du prix et de la prime, détection du ruban LSP
-- Alerte Pushover (prix et prime) si un produit **LSP** a une prime **strictement inférieure** à `MAX_PRIME_PCT`
-- Règle de prix (prix ≥ seuil) disponible mais désactivée, en commentaire dans `main.py`
+- Alerte Pushover (prix et prime) si un produit **LSP** a une prime **strictement inférieure** à `MAX_PRIME_PCT` et un prix **strictement inférieur** à `MAX_PRICE_EUR`
 - Optionnel : alerte si le cours de l’once d’or dépasse un seuil
 - Journaux [Loguru](https://github.com/Delgan/loguru) avec rotation dans `log/notify.log`
 - Pause aléatoire entre les requêtes pour limiter la charge
@@ -50,13 +49,12 @@ Les réglages se font dans `main.py` :
 | Paramètre | Rôle |
 | --- | --- |
 | `URL_CIBLE` | Page surveillée. Vide : le script s’arrête sans requête |
-| `MAX_PRIME_PCT` | Prime maximale en %, `2.0` par défaut. `None` : seul le label LSP compte |
+| `MAX_PRIME_PCT` | Prime maximale en %, `5.0` par défaut. `None` : critère désactivé |
+| `MAX_PRICE_EUR` | Prix maximal de la pièce en €, `500.0` par défaut. `None` : critère désactivé |
 | `url_gold_course` | Page du cours de l’or |
 | `check_gold_price(..., 4400.0)` | Alerte or si cours > 4400 € (commentaire par défaut) |
 
 Pour activer le suivi de l’once d’or, décommentez l’appel à `check_gold_price` dans `main.py`.
-
-Pour réactiver la règle de prix, décommentez la ligne de prix dans la condition de `main_function` **et** le seuil `79.0` dans `executer`.
 
 ## Utilisation
 
@@ -74,7 +72,7 @@ Exemple : toutes les 15 minutes, de 8 h à 20 h 45 :
 */15 8-20 * * * /chemin/vers/o-notify/.venv/bin/python /chemin/vers/o-notify/main.py
 ```
 
-Les alertes ne sont pas mémorisées : un produit qui reste sous le seuil est signalé à chaque exécution.
+Les alertes ne sont pas mémorisées : un produit qui reste sous les seuils est signalé à chaque exécution.
 
 ## Tests
 

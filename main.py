@@ -16,7 +16,10 @@ FILE_RAW = CURRENT_DIR / "page_content_raw.html"
 FILE_FORMATE = CURRENT_DIR / "page_content_formate.html"
 
 # Prime maximale en % (strictement inférieure). None désactive le critère de prime.
-MAX_PRIME_PCT = 2.0
+MAX_PRIME_PCT = 5.0
+
+# Prix maximal de la pièce en € (strictement inférieur). None désactive le critère de prix.
+MAX_PRICE_EUR = 500.0
 
 logger.add(
     LOG_DIR,
@@ -40,7 +43,8 @@ class Product:
         """Extrait et formate le prix du produit en ciblant la balise spécifique."""
         price_element = self.article.find("p", class_=re.compile(r"text-xlarge.*text-bolder"))
         if price_element:
-            text = price_element.get_text(strip=True).replace("\xa0", " ")
+            # Sans espaces (milliers compris), sinon « 1 234,56 € » serait lu 1 €.
+            text = re.sub(r"\s+", "", price_element.get_text())
             if match := re.search(r"(\d+(?:[.,]\d+)?)", text):
                 return float(match.group(1).replace(",", "."))
         return None
@@ -143,8 +147,8 @@ def check_gold_price(url, n):
     return None
 
 
-def main_function(url, n=None):
-    """Analyse les produits d'une page et alerte sur les produits LSP dont la prime est sous MAX_PRIME_PCT (n : seuil de prix, désactivé)."""
+def main_function(url):
+    """Analyse les produits d'une page et alerte sur les produits LSP dont la prime est sous MAX_PRIME_PCT et le prix sous MAX_PRICE_EUR."""
     logger.info("▶️ Début de l'exécution de main_function")
     products = get_products(url)
     for product in products:
@@ -153,8 +157,7 @@ def main_function(url, n=None):
         if (
             product.lsp is True
             and (MAX_PRIME_PCT is None or (product.prime is not None and product.prime < MAX_PRIME_PCT))
-            # --- RÈGLE DE PRIX (désactivée) : décommenter ici ET le seuil dans executer() ---
-            # and product.price is not None and product.price >= n
+            and (MAX_PRICE_EUR is None or (product.price is not None and product.price < MAX_PRICE_EUR))
         ):
             prix = f"{product.price}€" if product.price is not None else "inconnu"
             prime = f"{product.prime}%" if product.prime is not None else "inconnue"
@@ -181,18 +184,14 @@ def executer(url_cible):
     for page in pages:
         url = url_cible if page is None else f"{url_cible}{page}"
         logger.info(f"🔍 Traitement de l'URL ciblée : {url}")
-        main_function(
-            url,
-            # --- SEUIL DE PRIX (désactivé) ---
-            # 79.0,
-        )
+        main_function(url)
 
         delai = random.uniform(3.0, 6.0)
         logger.info(f"⏳ Temporisation de {delai:.2f} secondes...")
         time.sleep(delai)
 
         # logger.info(f"🔍 Traitement de la page {page} (Cible 2)")
-        # main_function(f"{url_target_2}", 900.0)
+        # main_function(url_target_2)
 
         delai_fin_boucle = random.uniform(4.0, 7.0)
         logger.info(f"⏳ Fin de cycle, temporisation de {delai_fin_boucle:.2f} secondes...")

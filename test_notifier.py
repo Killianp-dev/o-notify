@@ -82,6 +82,15 @@ def test_product_extraction_invalid_price():
     assert product.price is None
     assert product.lsp is False
 
+@pytest.mark.parametrize("texte, attendu", [
+    ("1 234,56 €", 1234.56), ("1&nbsp;234,56&nbsp;€", 1234.56), ("1&#8239;234 €", 1234.0), ("499,99 €", 499.99)])
+def test_product_extraction_prix_milliers(texte, attendu):
+    """Lit un prix à séparateur de milliers en entier, sans le tronquer au premier groupe."""
+    soup = BeautifulSoup(
+        f'<article class="product-card"><p class="text-xlarge text-bolder">{texte}</p></article>', "html.parser")
+
+    assert Product(soup.find("article")).price == attendu
+
 @patch("main.save_html_files")
 @patch("main.requests.get")
 def test_get_products(mock_get, mock_save):
@@ -121,7 +130,7 @@ def test_main_function(mock_send_alert, mock_get_products, max_prime, lsp, prime
     """Un produit est retenu s'il est LSP et que sa prime respecte MAX_PRIME_PCT."""
     mock_get_products.return_value = [MagicMock(price=95.0, lsp=lsp, prime=prime)]
 
-    with patch("main.MAX_PRIME_PCT", max_prime):
+    with patch("main.MAX_PRIME_PCT", max_prime), patch("main.MAX_PRICE_EUR", 500.0):
         main_function("http://url-de-test.com")
 
     assert mock_send_alert.call_count == int(retenu)
@@ -129,6 +138,25 @@ def test_main_function(mock_send_alert, mock_get_products, max_prime, lsp, prime
         message = mock_send_alert.call_args[0][0]
         assert "95.0€" in message
         assert (f"{prime}%" if prime is not None else "inconnue") in message
+
+@pytest.mark.parametrize("max_price, price, retenu", [
+    (500.0, 499.99, True),
+    (500.0, 500.0, False),
+    (500.0, 702.08, False),
+    (500.0, None, False),
+    (None, 702.08, True),
+    (None, None, True),
+])
+@patch("main.get_products")
+@patch("main.send_alert")
+def test_main_function_prix(mock_send_alert, mock_get_products, max_price, price, retenu):
+    """Un produit LSP à prime basse n'est retenu que si son prix respecte MAX_PRICE_EUR."""
+    mock_get_products.return_value = [MagicMock(price=price, lsp=True, prime=1.0)]
+
+    with patch("main.MAX_PRIME_PCT", 2.0), patch("main.MAX_PRICE_EUR", max_price):
+        main_function("http://url-de-test.com")
+
+    assert mock_send_alert.call_count == int(retenu)
 
 @patch("main.time.sleep")
 @patch("main.logger.warning")
